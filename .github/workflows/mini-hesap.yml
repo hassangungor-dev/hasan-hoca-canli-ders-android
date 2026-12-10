@@ -43,8 +43,8 @@ jobs:
               applicationId 'tr.hasanhoca.minihesap'
               minSdk 26
               targetSdk 35
-              versionCode 2
-              versionName '2.0'
+              versionCode 3
+              versionName '3.0'
             }
           }
           EOF
@@ -103,7 +103,7 @@ jobs:
           import java.math.*;
           public class MiniService extends Service {
             WindowManager wm;LinearLayout root,panel;TextView screen;
-            String entry="0",op="";BigDecimal left=null;boolean fresh=true;
+            final Calc calc=new Calc();TextView expression;
             int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
             GradientDrawable bg(int c,int r){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(r));return g;}
             @Override public int onStartCommand(Intent in,int flags,int id){
@@ -119,39 +119,108 @@ jobs:
             void show(){
               wm=getSystemService(WindowManager.class);root=new LinearLayout(this);root.setOrientation(1);root.setGravity(Gravity.LEFT);
               panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(5),dp(5),dp(5),dp(5));panel.setBackground(bg(0xff252936,9));root.addView(panel,new LinearLayout.LayoutParams(dp(184),-2));
+              expression=key("",0xff444a59);expression.setTextSize(12);expression.setSingleLine(true);panel.addView(expression,new LinearLayout.LayoutParams(-1,dp(22)));
               screen=key("0",0xff444a59);screen.setTextSize(21);screen.setSingleLine(true);screen.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);screen.setPadding(dp(6),0,dp(6),0);screen.setAutoSizeTextTypeUniformWithConfiguration(10,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);panel.addView(screen,new LinearLayout.LayoutParams(-1,dp(40)));
+              LinearLayout modes=new LinearLayout(this);panel.addView(modes,new LinearLayout.LayoutParams(-1,dp(36)));
+              for(String m:new String[]{"Kesir","Ondalık"}){TextView b=key(m,0xff6552b3);modes.addView(b,new LinearLayout.LayoutParams(0,-1,1));b.setOnClickListener(v->{calc.fraction=m.equals("Kesir");render();});}
               String[][] rows={{"C","⌫","%","÷"},{"7","8","9","×"},{"4","5","6","−"},{"1","2","3","+"},{"±","0",",","="}};
-              for(String[] row:rows){LinearLayout line=new LinearLayout(this);panel.addView(line);for(String k:row){TextView b=key(k,"÷×−+=".contains(k)?0xff6552b3:0xff4b5160);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(34),1);p.setMargins(dp(2),dp(2),dp(2),dp(1));line.addView(b,p);b.setOnClickListener(v->press(k));}}
+              for(String[] row:rows){LinearLayout line=new LinearLayout(this);line.setOrientation(LinearLayout.HORIZONTAL);panel.addView(line,new LinearLayout.LayoutParams(-1,-2));for(String k:row){TextView b=key(k,"÷×−+=".contains(k)?0xff6552b3:0xff4b5160);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(34),1);p.setMargins(dp(2),dp(2),dp(2),dp(1));line.addView(b,p);b.setOnClickListener(v->press(k));}}
               TextView toggle=key("▦",0xff6552b3);toggle.setTextSize(25);toggle.setContentDescription("Hesap makinesini aç veya kapat");LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(dp(40),dp(40));tp.topMargin=dp(3);root.addView(toggle,tp);panel.setVisibility(View.GONE);toggle.setOnClickListener(v->panel.setVisibility(panel.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
               WindowManager.LayoutParams p=new WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);p.gravity=Gravity.BOTTOM|Gravity.LEFT;p.x=dp(6);p.y=dp(8);
               try{wm.addView(root,p);}catch(Exception e){root=null;stopSelf();}
             }
-            BigDecimal num(){return new BigDecimal(entry);}
-            String fmt(BigDecimal n){return n.stripTrailingZeros().toPlainString();}
-            BigDecimal apply(BigDecimal a,BigDecimal b){switch(op){case "+":return a.add(b);case "−":return a.subtract(b);case "×":return a.multiply(b);case "÷":return a.divide(b,12,RoundingMode.HALF_UP);default:return b;}}
-            void press(String k){try{
-              if(k.equals("C")){entry="0";left=null;op="";fresh=true;}
-              else if(k.equals("⌫")){if(!fresh&&entry.length()>1)entry=entry.substring(0,entry.length()-1);else entry="0";if(entry.equals("-"))entry="0";}
-              else if(k.equals("±")){entry=fmt(num().negate());}
-              else if(k.equals("%")){entry=fmt(num().movePointLeft(2));fresh=true;}
-              else if(k.equals("=")){if(left!=null&&!op.isEmpty()){entry=fmt(apply(left,num()));left=null;op="";}fresh=true;}
-              else if("÷×−+".contains(k)){if(left!=null&&!op.isEmpty()&&!fresh)entry=fmt(apply(left,num()));left=num();op=k;fresh=true;}
-              else {if(fresh||entry.equals("Hata")){entry="0";fresh=false;}if(k.equals(",")){if(!entry.contains("."))entry+=".";}else if(entry.length()<16){entry=entry.equals("0")?k:entry+k;}}
-              if(entry.length()>80)throw new ArithmeticException();
-              screen.setText(entry.replace('.',','));
-              }catch(Exception e){entry="0";left=null;op="";fresh=true;screen.setText("Hata");}}
+            void render(){screen.setText(calc.display());expression.setText(calc.line());}
+            void press(String k){calc.press(k);render();}
             @Override public void onDestroy(){if(root!=null){try{wm.removeView(root);}catch(Exception e){}root=null;}super.onDestroy();}
             @Override public IBinder onBind(Intent i){return null;}
           }
           EOF
+          cat > app/src/main/java/tr/hasanhoca/minihesap/Calc.java <<'EOF'
+          package tr.hasanhoca.minihesap;
+          import java.math.*;
+          public final class Calc {
+            static final class R {
+              final BigInteger n,d;
+              R(BigInteger n,BigInteger d){
+                if(d.signum()==0)throw new ArithmeticException();
+                if(d.signum()<0){n=n.negate();d=d.negate();}
+                BigInteger g=n.gcd(d);this.n=n.divide(g);this.d=d.divide(g);
+                if(this.n.bitLength()>4096||this.d.bitLength()>4096)throw new ArithmeticException();
+              }
+              static R of(String x){BigDecimal b=new BigDecimal(x.replace(',','.'));return new R(b.unscaledValue(),BigInteger.TEN.pow(b.scale()));}
+              R apply(String op,R b){switch(op){
+                case "+":return new R(n.multiply(b.d).add(b.n.multiply(d)),d.multiply(b.d));
+                case "−":return new R(n.multiply(b.d).subtract(b.n.multiply(d)),d.multiply(b.d));
+                case "×":return new R(n.multiply(b.n),d.multiply(b.d));
+                case "÷":return new R(n.multiply(b.d),d.multiply(b.n));
+                default:return b;
+              }}
+              String exact(){return d.equals(BigInteger.ONE)?n.toString():n+"/"+d;}
+              String decimal(){BigDecimal a=new BigDecimal(n),b=new BigDecimal(d);
+                try{return a.divide(b).stripTrailingZeros().toPlainString().replace('.',',');}
+                catch(ArithmeticException e){return "≈ "+a.divide(b,12,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.',',');}}
+            }
+            String entry="0",op="",history="";R left=null,value=R.of("0");boolean typing=false,failed=false,fraction=true;
+            R current(){return typing?R.of(entry):value;}
+            String display(){return failed?"Hata":typing?entry:fraction?value.exact():value.decimal();}
+            String line(){return left!=null?left.exact()+" "+op+(typing?" "+entry:""):history;}
+            void clear(){entry="0";op="";history="";left=null;value=R.of("0");typing=false;failed=false;}
+            public void press(String k){try{
+              if(k.equals("C")){clear();return;}
+              if(failed)clear();
+              if(k.equals("a/b"))k="÷";
+              if(k.equals("=")){
+                if(left!=null){R b=current();history=left.exact()+" "+op+" "+b.exact()+" =";value=left.apply(op,b);left=null;op="";typing=false;}
+                else{value=current();typing=false;}
+              }else if(k.equals("+")||k.equals("−")||k.equals("×")||k.equals("÷")){
+                if(left!=null&&typing)value=left.apply(op,current());
+                else if(left!=null)value=left;
+                else value=current();
+                left=value;op=k;typing=false;history="";
+              }else if(k.equals("⌫")){
+                if(typing&&entry.length()>1){entry=entry.substring(0,entry.length()-1);if(entry.equals("-"))entry="0";}
+                else{entry="0";typing=true;}
+              }else if(k.equals("±")||k.equals("%")){
+                R a=current();value=k.equals("±")?new R(a.n.negate(),a.d):new R(a.n,a.d.multiply(BigInteger.valueOf(100)));
+                if(left!=null){entry=value.decimal().replace("≈ ","");typing=true;}else typing=false;
+              }else if(k.equals(",")||k.matches("[0-9]")){
+                if(!typing){entry="0";typing=true;history="";}
+                if(k.equals(",")){if(!entry.contains(","))entry+=",";}
+                else if(entry.length()<20)entry=entry.equals("0")?k:entry+k;
+              }
+            }catch(RuntimeException e){clear();failed=true;}}
+            static void test(String expected,String... keys){Calc c=new Calc();for(String k:keys)c.press(k);if(!expected.equals(c.display()))throw new AssertionError(c.display()+" != "+expected);}
+            public static void main(String[] a){
+              test("15","1","2","+","3","=");
+              test("9","1","2","−","3","=");
+              test("36","1","2","×","3","=");
+              test("4","1","2","÷","3","=");
+              test("2/3","2","4","÷","3","6","=");
+              test("1/3","0",",","2","5","÷","0",",","7","5","=");
+              test("1","2","÷","3","=","×","3","÷","2","=");
+              test("Hata","1","÷","0","=");
+              test("7","4","+","×","2","−","1","=");
+              Calc c=new Calc();c.press("2");c.press("÷");if(!c.line().equals("2 ÷"))throw new AssertionError("operator not displayed");
+              c.press("3");c.press("=");c.fraction=false;if(!c.display().equals("≈ 0,666666666667"))throw new AssertionError(c.display());
+              System.out.println("Calculator button tests passed");
+            }
+          }
+          EOF
+          mkdir -p /tmp/mini-calc-test
+          javac -encoding UTF-8 -d /tmp/mini-calc-test app/src/main/java/tr/hasanhoca/minihesap/Calc.java
+          java -cp /tmp/mini-calc-test tr.hasanhoca.minihesap.Calc
           gradle :app:assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../Hasan-Hoca-Mini-Hesap-V2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../Hasan-Hoca-Mini-Hesap-V3.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Hasan-Hoca-Mini-Hesap-V2
-          path: Hasan-Hoca-Mini-Hesap-V2.apk
+          name: Hasan-Hoca-Mini-Hesap-V3
+          path: Hasan-Hoca-Mini-Hesap-V3.apk
       - name: Publish standalone APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create mini-hesap-v2 Hasan-Hoca-Mini-Hesap-V2.apk --target "$GITHUB_SHA" --prerelease --latest=false --title "Mini Hesap Makinesi V2" --notes "Bağımsız Android hesap makinesi. Diğer uygulamaların üzerinde gösterme izni gerektirir. Tablet testi yapılmamıştır."
+          if gh release view mini-hesap-v3 >/dev/null 2>&1; then
+            gh release upload mini-hesap-v3 Hasan-Hoca-Mini-Hesap-V3.apk --clobber
+          else
+            gh release create mini-hesap-v3 Hasan-Hoca-Mini-Hesap-V3.apk --target "$GITHUB_SHA" --prerelease --latest=false --title "Mini Hesap Makinesi V3" --notes "Dört işlem, sadeleştirilmiş kesir, ondalık gösterim. Tablet testi yapılmamıştır."
+          fi
